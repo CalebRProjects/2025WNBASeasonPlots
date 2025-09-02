@@ -1,0 +1,118 @@
+---
+title: "WNBA Short Midrange 2025 SZN"
+author: "Caleb Ramsey"
+date: "2025-08-28"
+output: html_document
+---
+
+```{r setup}
+#Loading needed packages
+library(dplyr)
+library(purrr)
+library(stringr)
+library(readxl)
+library(wehoop)   
+library(httr)
+```
+
+```{r loading data}
+#Loading 2025 WNBA Short Midrange Data (Min. 10 Attempts)
+ShortMidrange10AttDataWNBA = read_excel("WNBAShortMidrangeData.xlsx")
+```
+
+```{r league average calculation}
+#Creating league ppp average for later implementation in graph
+league_shortmid_ppp = ShortMidrange10AttDataWNBA %>% 
+  summarise(league_shortmid_ppp = sum(`PPP` * `Poss`, na.rm = TRUE)/ sum(Poss, na.rm = TRUE)) %>%
+  pull(league_shortmid_ppp)
+```
+
+```{r setup data}
+#Establishing easily referenceable dataframe
+short_mid_df = ShortMidrange10AttDataWNBA %>%
+  mutate(Player = str_squish(Player),
+         key = Player %>% 
+           str_replace_all("[^a-zA-Z\\s]", "") %>%
+           str_to_lower() %>%
+           str_squish())
+
+#Loading the raw WNBA player index
+raw_wnba_idx = wnba_playerindex(season = "2025")$PlayerIndex
+
+#Setting roster data up with names & player IDs
+players = raw_wnba_idx %>% 
+  transmute(
+    personID = PERSON_ID,
+    teamID = TEAM_ID,
+    first = str_squish(PLAYER_FIRST_NAME),
+    last = str_squish(PLAYER_LAST_NAME),
+    displayName = str_squish(paste(first, last)),
+    key = displayName %>% str_replace_all("[^a-zA-Z\\s]", "") %>% 
+      str_to_lower() %>% 
+      str_squish()) %>%
+  distinct(key, .keep_all = TRUE)
+
+#Grabbing headshot data
+is_valid_url = function(url) {
+  tryCatch({
+    res = HEAD(url, timeout(5))
+    status_code(res) == 200
+  }, error = function(e) FALSE)}
+
+#Joining player & headshot data
+ShortMidDataAndHeadshot = short_mid_df %>% 
+  left_join(players, by = "key") %>% 
+  mutate(TotalPoss = Poss * GP) %>%
+  mutate(headshot = map_chr(personID, ~wnba_playerheadshot(player_id  = .x))) %>%
+  mutate(valid = map_lgl(headshot, is_valid_url)) %>%
+  filter(!is.na(personID), personID != "", valid) %>% 
+  select(-valid, -key, -first, -last)
+```
+
+```{r font}
+#Adding my preferred font
+font_add_google("Poppins", "Poppins")
+```
+
+```{r theme setup}
+#Setting up my preferred theme settings
+custom_theme = theme_minimal(base_family = "Poppins") +
+  theme(plot.background = element_rect(fill = "#f6f4ef", color = NA),   
+    panel.background = element_rect(fill = "#f6f4ef", color = NA),
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5, color = "#1a1a1a"),  
+    axis.title = element_text(size = 12, face = "bold", color = "#1a1a1a", margin = margin(r = 25)),
+    axis.title.y = element_text(margin = margin(r = 12)),
+    axis.title.x = element_text(margin = margin(t = 10)),
+    plot.caption = element_text(size = 4, color = "#6e6e6e"))
+```
+
+```{r plot}
+#Scatterplot showcasing possessions vs ppp while implementing headshots over points and a league average reference for a bit of context.
+ggplot(ShortMidDataAndHeadshot, aes(x = TotalPoss, y = PPP, image = headshot)) + 
+  scale_x_continuous(labels = scales::label_number(accuracy = 1, big.mark = ",")) + 
+  scale_y_continuous(limits = c(NA, 1.4)) + 
+  coord_cartesian(clip = "off") + 
+  labs(
+    title = "Short Midrange Scoring Efficiency Leaders: 2025",
+    subtitle = "Players with ≥10 short midrange attempts",
+    x = "Possessions",
+    y = "Points per Posseession (PPP)",
+    caption = "Data: Synergy Sports | Plot: Caleb Ramsey") + custom_theme +
+    geom_hline(yintercept = league_shortmid_ppp, color = "red2", linetype = "dashed", alpha = 0.7) +  annotate("text", 
+           x=Inf, y=league_shortmid_ppp,
+           label = paste0("League Avg: ", round(league_shortmid_ppp, 2)),
+           hjust = 2, vjust = -0.4, color = "red3", size = 2.5) +
+  ggimage::geom_image(size=0.1) +
+    theme(plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+        plot.subtitle = element_text(hjust = 0.5, size = 11, margin = margin(t = 2, b = 8)),
+        plot.title.position = "plot")
+```
+
+```{r save plot}
+#Saving plot for higher resolution & no warping
+ggsave("ShortMidrangeWNBA.png", 
+  plot = last_plot(), 
+  width = 10,          
+  height = 7,          
+  dpi = 300)
+```
